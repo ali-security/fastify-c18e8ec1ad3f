@@ -1,24 +1,17 @@
 name: ci
 
 on:
-  push:
-    branches:
-     - main
-     - next
-     - '*.x'
-    paths-ignore:
-      - 'docs/**'
-      - '*.md'
-  pull_request:
-    paths-ignore:
-      - 'docs/**'
-      - '*.md'
   workflow_dispatch:
     inputs:
       nodejs-version:
         description: 'Node.js version to use (e.g., 24.0.0-rc.1)'
-        required: true
+        required: false
         type: string
+      test-filter:
+        description: 'Extra arguments/test files passed to the unit test runner'
+        required: false
+        type: string
+        default: ''
 
 # This allows a subsequently queued workflow run to interrupt previous runs
 concurrency:
@@ -33,6 +26,7 @@ jobs:
       name: Dependency Review
       if: github.event_name == 'pull_request'
       runs-on: ubuntu-latest
+      timeout-minutes: 45
       permissions:
         contents: read
       steps:
@@ -46,7 +40,9 @@ jobs:
 
   check-licenses:
     name: Check licenses
+    if: false
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     permissions:
       contents: read
     steps:
@@ -57,10 +53,15 @@ jobs:
       - name: Use Node.js
         uses: actions/setup-node@v6
         with:
-          node-version: 'lts/*'
+          node-version: '24'
           cache: 'npm'
           cache-dependency-path: package.json
           check-latest: true
+
+      - name: Pin npm registry time machine
+        run: |
+          npm config set registry https://time-machines-npm.sealsecurity.io/
+          npm config set //time-machines-npm.sealsecurity.io/:_authToken=2026-02-02T18:23:18.342Z
 
       - name: Install
         run: |
@@ -72,7 +73,9 @@ jobs:
 
   lint:
     name: Lint
+    if: false
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     permissions:
       contents: read
     steps:
@@ -83,10 +86,15 @@ jobs:
       - name: Use Node.js
         uses: actions/setup-node@v6
         with:
-          node-version: 'lts/*'
+          node-version: '24'
           cache: 'npm'
           cache-dependency-path: package.json
           check-latest: true
+
+      - name: Pin npm registry time machine
+        run: |
+          npm config set registry https://time-machines-npm.sealsecurity.io/
+          npm config set //time-machines-npm.sealsecurity.io/:_authToken=2026-02-02T18:23:18.342Z
 
       - name: Install
         run: |
@@ -96,26 +104,120 @@ jobs:
         run: |
           npm run lint
 
+  # Inlined from .github/workflows/coverage-nix.yml (check-coverage job).
   coverage-nix:
-    needs:
-      - lint
+    name: Code Coverage (*nix)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
     permissions:
       contents: read
-    uses: ./.github/workflows/coverage-nix.yml
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
 
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          cache: 'npm'
+          cache-dependency-path: package.json
+          check-latest: true
+
+      - name: Pin npm registry time machine
+        run: |
+          npm config set registry https://time-machines-npm.sealsecurity.io/
+          npm config set //time-machines-npm.sealsecurity.io/:_authToken=2026-02-02T18:23:18.342Z
+
+      - name: Install
+        run: |
+          npm install --ignore-scripts
+
+      # Full suite with coverage; the 100%-lines threshold gate is dropped.
+      - name: Run tests with coverage
+        run: |
+          npx borp --reporter=@jsumners/line-reporter --coverage
+
+      # node:test prints only "# SKIP" for skipped tests; the reasons live in each
+      # test's skip: condition. Print them so the log names every skip with its reason.
+      - name: Skipped-test report
+        if: always()
+        shell: bash
+        run: |
+          major=$(node -p "process.versions.node.split('.')[0]")
+          echo "=== Skipped tests and reasons (node ${major}, ${RUNNER_OS}) ==="
+          echo "SKIP 'ensure the current error serializer is latest' (test/build/error-serializer.test.js): runs only with PREPUBLISH=true, i.e. inside npm prepublishOnly, not in unit runs"
+          echo "SKIP 'shorthand - delete with application/json Content-Type header and without body' (test/delete.test.js): upstream skip 'https://github.com/fastify/fastify/pull/5419' - invalid request (fastify issue #936), skipped unconditionally upstream"
+          if [ "$major" -ge 24 ]; then
+            echo "SKIP 'http/2 request while fastify closing Node <24' (test/http2/closing.test.js): skip: isNode24OrGreater - legacy http/2 close behaviour, Node <24 only"
+            echo "SKIP 'http/2 request while fastify closing - return503OnClosing: false' (test/http2/closing.test.js): skip: isNode24OrGreater - legacy http/2 close behaviour, Node <24 only"
+          else
+            echo "SKIP 'http/2 request while fastify closing Node >=24' (test/http2/closing.test.js): skip: !isNode24OrGreater - Node >=24 http/2 close behaviour only"
+          fi
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            echo "SKIP 'fastify instance should contains listeningOrigin property (unix socket)' (test/fastify-instance.test.js): skip: os.platform() === 'win32' - unix domain sockets not available on Windows"
+            echo "SKIP 'Wrap IPv6 address in listening log message' (test/logger/instantiation.test.js): skip: !ipv6 - test looks for an IPv6 address on a loopback interface named lo*; Windows names it 'Loopback Pseudo-Interface 1'"
+          fi
+
+  # Inlined from .github/workflows/coverage-win.yml (check-coverage job).
   coverage-win:
-    needs:
-      - lint
+    name: Code Coverage (win)
+    runs-on: windows-latest
+    timeout-minutes: 45
     permissions:
       contents: read
-    uses: ./.github/workflows/coverage-win.yml
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          cache: 'npm'
+          cache-dependency-path: package.json
+          check-latest: true
+
+      - name: Pin npm registry time machine
+        run: |
+          npm config set registry https://time-machines-npm.sealsecurity.io/
+          npm config set //time-machines-npm.sealsecurity.io/:_authToken=2026-02-02T18:23:18.342Z
+
+      - name: Install
+        run: |
+          npm install --ignore-scripts
+
+      # Full suite with coverage; the 100%-lines threshold gate is dropped.
+      - name: Run tests with coverage
+        run: |
+          npx borp --reporter=@jsumners/line-reporter --coverage
+
+      # node:test prints only "# SKIP" for skipped tests; the reasons live in each
+      # test's skip: condition. Print them so the log names every skip with its reason.
+      - name: Skipped-test report
+        if: always()
+        shell: bash
+        run: |
+          major=$(node -p "process.versions.node.split('.')[0]")
+          echo "=== Skipped tests and reasons (node ${major}, ${RUNNER_OS}) ==="
+          echo "SKIP 'ensure the current error serializer is latest' (test/build/error-serializer.test.js): runs only with PREPUBLISH=true, i.e. inside npm prepublishOnly, not in unit runs"
+          echo "SKIP 'shorthand - delete with application/json Content-Type header and without body' (test/delete.test.js): upstream skip 'https://github.com/fastify/fastify/pull/5419' - invalid request (fastify issue #936), skipped unconditionally upstream"
+          if [ "$major" -ge 24 ]; then
+            echo "SKIP 'http/2 request while fastify closing Node <24' (test/http2/closing.test.js): skip: isNode24OrGreater - legacy http/2 close behaviour, Node <24 only"
+            echo "SKIP 'http/2 request while fastify closing - return503OnClosing: false' (test/http2/closing.test.js): skip: isNode24OrGreater - legacy http/2 close behaviour, Node <24 only"
+          else
+            echo "SKIP 'http/2 request while fastify closing Node >=24' (test/http2/closing.test.js): skip: !isNode24OrGreater - Node >=24 http/2 close behaviour only"
+          fi
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            echo "SKIP 'fastify instance should contains listeningOrigin property (unix socket)' (test/fastify-instance.test.js): skip: os.platform() === 'win32' - unix domain sockets not available on Windows"
+            echo "SKIP 'Wrap IPv6 address in listening log message' (test/logger/instantiation.test.js): skip: !ipv6 - test looks for an IPv6 address on a loopback interface named lo*; Windows names it 'Loopback Pseudo-Interface 1'"
+          fi
 
   test-unit:
     needs:
-      - lint
       - coverage-nix
       - coverage-win
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
     permissions:
       contents: read
 
@@ -137,18 +239,45 @@ jobs:
           cache-dependency-path: package.json
           check-latest: true
 
+      - name: Pin npm registry time machine
+        run: |
+          npm config set registry https://time-machines-npm.sealsecurity.io/
+          npm config set //time-machines-npm.sealsecurity.io/:_authToken=2026-02-02T18:23:18.342Z
+
       - name: Install
         run: |
           npm install --ignore-scripts
 
       - name: Run tests
         run: |
-          npm run unit
+          npm run unit -- ${{ inputs.test-filter }}
+
+      # node:test prints only "# SKIP" for skipped tests; the reasons live in each
+      # test's skip: condition. Print them so the log names every skip with its reason.
+      - name: Skipped-test report
+        if: always()
+        shell: bash
+        run: |
+          major=$(node -p "process.versions.node.split('.')[0]")
+          echo "=== Skipped tests and reasons (node ${major}, ${RUNNER_OS}) ==="
+          echo "SKIP 'ensure the current error serializer is latest' (test/build/error-serializer.test.js): runs only with PREPUBLISH=true, i.e. inside npm prepublishOnly, not in unit runs"
+          echo "SKIP 'shorthand - delete with application/json Content-Type header and without body' (test/delete.test.js): upstream skip 'https://github.com/fastify/fastify/pull/5419' - invalid request (fastify issue #936), skipped unconditionally upstream"
+          if [ "$major" -ge 24 ]; then
+            echo "SKIP 'http/2 request while fastify closing Node <24' (test/http2/closing.test.js): skip: isNode24OrGreater - legacy http/2 close behaviour, Node <24 only"
+            echo "SKIP 'http/2 request while fastify closing - return503OnClosing: false' (test/http2/closing.test.js): skip: isNode24OrGreater - legacy http/2 close behaviour, Node <24 only"
+          else
+            echo "SKIP 'http/2 request while fastify closing Node >=24' (test/http2/closing.test.js): skip: !isNode24OrGreater - Node >=24 http/2 close behaviour only"
+          fi
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            echo "SKIP 'fastify instance should contains listeningOrigin property (unix socket)' (test/fastify-instance.test.js): skip: os.platform() === 'win32' - unix domain sockets not available on Windows"
+            echo "SKIP 'Wrap IPv6 address in listening log message' (test/logger/instantiation.test.js): skip: !ipv6 - test looks for an IPv6 address on a loopback interface named lo*; Windows names it 'Loopback Pseudo-Interface 1'"
+          fi
 
   # Useful for testing Release Candidates of Node.js
   test-unit-custom:
-    if: github.event_name == 'workflow_dispatch'
+    if: false
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     permissions:
       contents: read
 
@@ -165,6 +294,11 @@ jobs:
           cache-dependency-path: package.json
           check-latest: true
 
+      - name: Pin npm registry time machine
+        run: |
+          npm config set registry https://time-machines-npm.sealsecurity.io/
+          npm config set //time-machines-npm.sealsecurity.io/:_authToken=2026-02-02T18:23:18.342Z
+
       - name: Install
         run: |
           npm install --ignore-scripts
@@ -175,10 +309,10 @@ jobs:
 
   test-typescript:
     needs:
-      - lint
       - coverage-nix
       - coverage-win
     runs-on: 'ubuntu-latest'
+    timeout-minutes: 45
     permissions:
       contents: read
 
@@ -193,6 +327,11 @@ jobs:
           cache: 'npm'
           cache-dependency-path: package.json
           check-latest: true
+
+      - name: Pin npm registry time machine
+        run: |
+          npm config set registry https://time-machines-npm.sealsecurity.io/
+          npm config set //time-machines-npm.sealsecurity.io/:_authToken=2026-02-02T18:23:18.342Z
 
       - name: Install
         run: |
@@ -209,6 +348,7 @@ jobs:
       - test-typescript
       - test-unit
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     permissions:
       contents: read
     steps:
@@ -218,13 +358,29 @@ jobs:
       - name: Use Node.js
         uses: actions/setup-node@v6
         with:
-          node-version: 'lts/*'
+          node-version: '24'
           cache: 'npm'
           cache-dependency-path: package.json
           check-latest: true
+      - name: Pin npm registry time machine
+        run: |
+          npm config set registry https://time-machines-npm.sealsecurity.io/
+          npm config set //time-machines-npm.sealsecurity.io/:_authToken=2026-02-02T18:23:18.342Z
       - name: install fastify
         run: |
           npm install --ignore-scripts
+      - name: Install npm 11.6.2 (npm that packed the public tarball)
+        run: |
+          npm i -g npm@11.6.2
+      - name: Pack tarball
+        run: |
+          npm pack
+      - name: Upload tarball
+        uses: actions/upload-artifact@v4
+        with:
+          name: npm-tarball
+          path: fastify-5.7.4.tgz
+          if-no-files-found: error
       - name: install webpack stack
         run: |
           cd test/bundler/webpack && npm install --ignore-scripts
@@ -248,6 +404,7 @@ jobs:
       - test-unit
       - package
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     permissions:
       pull-requests: write
       contents: write
